@@ -1,0 +1,185 @@
+x-app-env: &app-env
+  NODE_ENV: production
+  LOG_DIR: /app/logging/raw
+
+  DB_HOST: postgres
+  DB_PORT: "5432"
+  DB_NAME: research
+  DB_USER: postgres
+  DB_PASSWORD: postgres
+
+services:
+
+  # ==============================================================
+  # PostgreSQL
+  # ==============================================================
+
+  postgres:
+    image: postgres:16-alpine
+
+    environment:
+      POSTGRES_DB: research
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+    expose:
+      - "5432"
+
+    mem_limit: 1024m
+    mem_reservation: 128m
+    cpus: 2.0
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d research"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+    restart: unless-stopped
+
+  # ==============================================================
+  # Nginx Load Balancer
+  # ==============================================================
+
+  nginx:
+    image: nginx:1.27-alpine
+
+    ports:
+      - "3000:3000"
+
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ../common/nginx/common-http.conf:/etc/nginx/common-http.conf:ro
+
+    depends_on:
+      instance1:
+        condition: service_healthy
+      instance2:
+        condition: service_healthy
+      instance3:
+        condition: service_healthy
+
+    mem_limit: 256m
+    mem_reservation: 64m
+    cpus: 0.5
+
+    restart: unless-stopped
+
+  # ==============================================================
+  # Backend Instance 1
+  # ==============================================================
+
+  instance1:
+    build:
+      context: ../common/app
+      dockerfile: Dockerfile
+
+    image: research-common-app:latest
+
+    user: root
+
+    environment:
+      <<: *app-env
+      PORT: "3001"
+      INSTANCE_ID: instance-1
+
+    volumes:
+      - ./experiment_logs:/app/logging
+
+    expose:
+      - "3001"
+
+    mem_limit: 1024m
+    mem_reservation: 256m
+    cpus: 2.0
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3001/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+    restart: unless-stopped
+
+  # ==============================================================
+  # Backend Instance 2
+  # ==============================================================
+
+  instance2:
+    image: research-common-app:latest
+
+    user: root
+
+    environment:
+      <<: *app-env
+      PORT: "3002"
+      INSTANCE_ID: instance-2
+
+    volumes:
+      - ./experiment_logs:/app/logging
+
+    expose:
+      - "3002"
+
+    mem_limit: 1024m
+    mem_reservation: 256m
+    cpus: 2.0
+
+    depends_on:
+      instance1:
+        condition: service_healthy
+
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3002/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+    restart: unless-stopped
+
+  # ==============================================================
+  # Backend Instance 3
+  # ==============================================================
+
+  instance3:
+    image: research-common-app:latest
+
+    user: root
+
+    environment:
+      <<: *app-env
+      PORT: "3003"
+      INSTANCE_ID: instance-3
+
+    volumes:
+      - ./experiment_logs:/app/logging
+
+    expose:
+      - "3003"
+
+    mem_limit: 1024m
+    mem_reservation: 256m
+    cpus: 2.0
+
+    depends_on:
+      instance1:
+        condition: service_healthy
+
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3003/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+    restart: unless-stopped
+
+
+volumes:
+  postgres_data:
